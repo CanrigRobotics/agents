@@ -90,6 +90,7 @@ import {
 import { flattenLegacyContent, isLegacyConvertible } from './content';
 import { HARD_MAX_TOOL_RESULT_CHARS } from '@/utils/truncation';
 import { isReasoningContentBlock } from './reasoningTypes';
+import { isResponseIndex } from './toolCallResponses';
 import { emitAgentLog } from '@/utils/events';
 
 interface MediaMessageParams {
@@ -1783,6 +1784,12 @@ function formatAssistantMessage(
   /** Message and round id (`ToolCallPart.roundId`) of the last attached call. */
   let lastRoundMessage: RoleBearingMessage<AIMessage> | undefined;
   let lastRoundId: string | undefined;
+  /** Response tag of the calls on `message`; stale once `lastAIMessage` moves on. */
+  // Cast, so the initial `null` does not narrow away the later per-call assignments.
+  let lastToolResponse = null as {
+    message: RoleBearingMessage<AIMessage>;
+    index: number;
+  } | null;
   let hasReasoning = false;
   let pendingReasoningContent = '';
   let pendingReasoningSourcePartIndices: number[] = [];
@@ -2186,11 +2193,26 @@ function formatAssistantMessage(
           continue;
         }
 
-        const startsRound =
-          lastAIMessage == null ||
-          (roundId == null
-            ? currentContent.length > 0
-            : lastRoundMessage === lastAIMessage && lastRoundId !== roundId);
+        const responseIndex = (part as ToolCallContent).response_index;
+        const callResponseIndex = isResponseIndex(responseIndex)
+          ? responseIndex
+          : undefined;
+        /** A live round id decides; a stored `response_index` stands in for it on calls that
+         *  carry none, and only legacy calls fall back to splitting at text between calls. */
+        let startsRound: boolean;
+        if (lastAIMessage == null) {
+          startsRound = true;
+        } else if (roundId != null) {
+          startsRound =
+            lastRoundMessage === lastAIMessage && lastRoundId !== roundId;
+        } else if (
+          callResponseIndex != null &&
+          lastToolResponse?.message === lastAIMessage
+        ) {
+          startsRound = lastToolResponse.index !== callResponseIndex;
+        } else {
+          startsRound = currentContent.length > 0;
+        }
         if (startsRound && currentContent.length > 0) {
           appendCurrentContentProvenance(sourcePartIndices, 'model');
           lastAIMessage = appendAIMessage(
@@ -2280,6 +2302,12 @@ function formatAssistantMessage(
             lastAIMessage.tool_calls = [];
           }
           lastAIMessage.tool_calls.push(tool_call as ToolCall);
+        }
+        if (callResponseIndex != null) {
+          lastToolResponse = {
+            message: lastAIMessage,
+            index: callResponseIndex,
+          };
         }
 
         appendFormattedMessage(
