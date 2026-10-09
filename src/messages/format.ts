@@ -2215,8 +2215,10 @@ function formatAssistantMessage(
         }
         if (startsRound && currentContent.length > 0) {
           appendCurrentContentProvenance(sourcePartIndices, 'model');
+          // Text written before the call belongs to the same response, byte for byte, so the
+          // rebuilt request keeps the prefix the model server cached.
           lastAIMessage = appendAIMessage(
-            joinTextParts(currentContent, preserveTextContent === true) ??
+            joinTextParts(currentContent, true) ??
               toLangChainContent(currentContent),
             currentContentProvenance
           );
